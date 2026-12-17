@@ -62,6 +62,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -123,6 +126,9 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.1")
 
     testImplementation(libs.junit)
+    // Robolectric: roda o backup/restauração com SQLite e Room de verdade nos testes da JVM.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

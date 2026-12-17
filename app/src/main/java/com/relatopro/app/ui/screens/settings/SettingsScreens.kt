@@ -643,6 +643,12 @@ fun SettingsScreen(
                 }
             }
 
+            // SEÇÃO: BACKUP DOS DADOS
+            item {
+                SettingsSectionHeader("BACKUP DOS DADOS")
+                BackupSettingsCard()
+            }
+
             // SEÇÃO: ATUALIZAÇÕES DO APLICATIVO
             item {
                 SettingsSectionHeader("ATUALIZAÇÕES")
@@ -899,6 +905,137 @@ private fun AppUpdateSettingsCard() {
             }
         }
     }
+}
+
+/**
+ * Backup completo: gera um .zip com relatórios, checklists, fotos, PDFs, assinaturas e preferências
+ * para guardar fora do app, e restaura esse arquivo depois (por exemplo, após reinstalar o app).
+ */
+@Composable
+private fun BackupSettingsCard(viewModel: BackupViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
+    val colors = AppTheme.colors
+    val state by viewModel.state.collectAsState()
+    val lastBackupAt by viewModel.lastBackupAt.collectAsState()
+    val dateFormat = remember { java.text.SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", java.util.Locale("pt", "BR")) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? -> if (uri != null) viewModel.export(uri) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> if (uri != null) viewModel.read(uri) }
+
+    val busy = state is BackupUiState.Exporting || state is BackupUiState.Reading || state is BackupUiState.Restoring
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Backup completo", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.textPrimary)
+            Text(
+                "Salva relatórios, checklists, empresas, fotos, PDFs, assinaturas e configurações num arquivo .zip. " +
+                    "Guarde-o no Google Drive ou em Downloads: se o app for desinstalado, é só restaurar.",
+                fontSize = 12.sp, color = colors.textSecondary, lineHeight = 16.sp
+            )
+
+            val daysSince = if (lastBackupAt > 0) (System.currentTimeMillis() - lastBackupAt) / 86_400_000L else -1
+            when {
+                lastBackupAt <= 0 -> Text(
+                    "Nenhum backup feito ainda.",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.statusNaoConforme
+                )
+                daysSince >= 7 -> Text(
+                    "Último backup em ${dateFormat.format(java.util.Date(lastBackupAt))} (há $daysSince dias). Faça um novo.",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.statusNaoConforme
+                )
+                else -> Text(
+                    "Último backup em ${dateFormat.format(java.util.Date(lastBackupAt))}.",
+                    fontSize = 12.sp, color = colors.textSecondary
+                )
+            }
+
+            when (val s = state) {
+                BackupUiState.Exporting -> {
+                    Text("Gerando backup...", fontSize = 13.sp, color = colors.textPrimary)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                BackupUiState.Reading -> {
+                    Text("Lendo e conferindo o arquivo de backup...", fontSize = 13.sp, color = colors.textPrimary)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                BackupUiState.Restoring -> {
+                    Text("Restaurando dados... o app vai reiniciar.", fontSize = 13.sp, color = colors.textPrimary)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                is BackupUiState.Exported -> Text(
+                    "Backup salvo: ${s.summary.reports} relatório(s), ${s.summary.photos} foto(s), " +
+                        "${s.summary.files} arquivo(s), ${formatBytes(s.summary.bytes)}.",
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.primary
+                )
+                is BackupUiState.Error -> Text(s.message, fontSize = 13.sp, color = colors.statusNaoConforme)
+                else -> Unit
+            }
+
+            Button(
+                onClick = { viewModel.dismissMessage(); exportLauncher.launch(com.relatopro.app.backup.BackupManager.suggestedFileName()) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Fazer backup agora")
+            }
+            OutlinedButton(
+                onClick = { viewModel.dismissMessage(); importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Restaurar backup")
+            }
+        }
+    }
+
+    (state as? BackupUiState.ConfirmRestore)?.let { confirm ->
+        val p = confirm.prepared
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelRestore() },
+            containerColor = colors.surface,
+            title = { Text("Restaurar este backup?", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.textPrimary) },
+            text = {
+                Text(
+                    buildString {
+                        if (p.createdAt > 0) append("Backup de ${dateFormat.format(java.util.Date(p.createdAt))}\n")
+                        append("${p.reports} relatório(s), ${p.photos} foto(s), ${p.files} arquivo(s).\n\n")
+                        append("Os dados atuais do app serão SUBSTITUÍDOS pelos do backup. ")
+                        append("Se tiver algo novo que não está nesse arquivo, faça um backup antes.\n\n")
+                        append("O app será reiniciado ao terminar.")
+                    },
+                    fontSize = 13.sp, color = colors.textSecondary, lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmRestore() },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.statusNaoConforme)
+                ) { Text("Substituir e restaurar", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.cancelRestore() }) { Text("Cancelar", color = colors.textSecondary) }
+            }
+        )
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> String.format(java.util.Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024))
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes B"
 }
 
 @Composable

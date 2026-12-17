@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.relatopro.app.BuildConfig
@@ -37,25 +38,26 @@ sealed interface UpdateState {
     data object UpToDate : UpdateState
     data class Downloading(val update: AvailableUpdate, val progress: Float) : UpdateState
     data class Ready(val update: AvailableUpdate, val apk: File) : UpdateState
+    data object NoRelease : UpdateState
     data class Error(val message: String) : UpdateState
 }
 
 /**
  * Atualizador do app, no mesmo modelo do app do CHECK-ON:
- * 1. o usuário toca em "Verificar atualizações" (o app não fica verificando sozinho);
+ * 1. com o app aberto, ele verifica sozinho a cada 30 minutos (e também no botão "Verificar atualizações");
  * 2. se houver versão nova nas releases do GitHub (publicadas pelo workflow .github/workflows/release.yml),
  *    o APK é baixado na hora;
  * 3. "Instalar agora" usa o instalador nativo do Android (PackageInstaller): a versão nova entra por cima
  *    da atual, sem desinstalar, e os relatórios continuam no celular. No Android 12 ou mais novo, quando a
  *    versão atual também foi instalada pelo RelatoPro, nem é preciso confirmar.
  *
- * O repositório é privado, então a consulta usa um token do GitHub (somente leitura) informado uma vez
- * em Configurações > Atualizações.
+ * O repositório é público, então a consulta é feita sem login (limite do GitHub: 60 consultas por hora,
+ * de sobra para quem só verifica pelo botão).
  */
 object AppUpdater {
-    private const val PREFS_NAME = "relatopro_prefs"
-    private const val KEY_TOKEN = "update_github_token"
     private const val TIMEOUT_MS = 20_000
+    private const val AUTO_INTERVAL_MS = 30 * 60 * 1000L
+    private var lastAutoCheck = 0L
     private val APK_NAME = Regex("""RelatoPro-(\d+)\.apk""")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -65,17 +67,19 @@ object AppUpdater {
     val installedVersionName: String get() = BuildConfig.VERSION_NAME
     val installedVersionCode: Int get() = BuildConfig.VERSION_CODE
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun getToken(context: Context): String = prefs(context).getString(KEY_TOKEN, "").orEmpty()
-
-    fun setToken(context: Context, token: String) {
-        prefs(context).edit().putString(KEY_TOKEN, token.trim()).apply()
+    /**
+     * Verificação automática: chamada pela MainActivity enquanto o app está aberto. Consulta o GitHub
+     * no máximo a cada [AUTO_INTERVAL_MS] e, quando há versão nova, baixa e instala sozinha.
+     */
+    fun checkAutomatically(context: Context) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastAutoCheck != 0L && now - lastAutoCheck < AUTO_INTERVAL_MS) return
+        lastAutoCheck = now
+        checkNow(context, autoInstall = true)
     }
 
-    /** Procura versão nova e, se houver, já baixa o APK. */
-    fun checkNow(context: Context) {
+    /** Procura versão nova e, se houver, já baixa o APK (e instala, se [autoInstall]). */
+    fun checkNow(context: Context, autoInstall: Boolean = false) {
         val current = _state.value
         if (current is UpdateState.Checking || current is UpdateState.Downloading) return
         val appContext = context.applicationContext
@@ -89,13 +93,25 @@ object AppUpdater {
                     _state.value = UpdateState.UpToDate
                     return@launch
                 }
-                _state.value = UpdateState.Downloading(latest, 0f)
-                val apk = withContext(Dispatchers.IO) {
-                    downloadApk(appContext, latest) { progress ->
-                        _state.value = UpdateState.Downloading(latest, progress)
+                // Já baixada antes (ex.: a instalação foi cancelada): não baixa de novo.
+                val apk = if (current is UpdateState.Ready &&
+                    current.update.versionCode == latest.versionCode && current.apk.exists()
+                ) {
+                    current.apk
+                } else {
+                    _state.value = UpdateState.Downloading(latest, 0f)
+                    withContext(Dispatchers.IO) {
+                        downloadApk(appContext, latest) { progress ->
+                            _state.value = UpdateState.Downloading(latest, progress)
+                        }
                     }
                 }
                 _state.value = UpdateState.Ready(latest, apk)
+                // Na 1ª vez o Android exige a permissão "instalar apps desta fonte"; até lá, o
+                // AutoUpdateDialog pede a permissão e instala.
+                if (autoInstall && canInstall(appContext)) install(appContext, apk)
+            } catch (e: NoReleaseException) {
+                _state.value = UpdateState.NoRelease
             } catch (e: Exception) {
                 e.printStackTrace()
                 _state.value = UpdateState.Error(e.message ?: "Não foi possível verificar atualizações.")
@@ -174,19 +190,13 @@ object AppUpdater {
             readTimeout = TIMEOUT_MS
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("User-Agent", "RelatoPro-Updater")
-            authorize(context)
         }
         try {
             when (connection.responseCode) {
                 HttpURLConnection.HTTP_OK -> Unit
-                HttpURLConnection.HTTP_UNAUTHORIZED ->
-                    throw IllegalStateException("Token do GitHub inválido ou expirado. Cole um token novo abaixo.")
-                HttpURLConnection.HTTP_NOT_FOUND ->
-                    if (getToken(context).isBlank()) {
-                        throw IllegalStateException("Cole o token do GitHub abaixo para o app poder ver as versões novas.")
-                    } else {
-                        return null // nenhuma release publicada ainda (ou o token não dá acesso ao repositório)
-                    }
+                HttpURLConnection.HTTP_NOT_FOUND -> throw NoReleaseException()
+                HttpURLConnection.HTTP_FORBIDDEN, 429 ->
+                    throw IllegalStateException("O GitHub limitou as consultas por agora. Tente de novo em uma hora.")
                 else -> throw IllegalStateException("O GitHub respondeu ${connection.responseCode}. Tente de novo mais tarde.")
             }
             val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
@@ -208,14 +218,13 @@ object AppUpdater {
     }
 
     private fun downloadApk(context: Context, update: AvailableUpdate, onProgress: (Float) -> Unit): File {
-        // A API devolve um redirecionamento para um link temporário de download, que não aceita o token.
+        // A API devolve um redirecionamento para um link temporário de download, seguido manualmente abaixo.
         val apiConnection = (URL(update.assetApiUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/octet-stream")
             setRequestProperty("User-Agent", "RelatoPro-Updater")
-            authorize(context)
         }
         val connection = when (apiConnection.responseCode) {
             HttpURLConnection.HTTP_OK -> apiConnection
@@ -264,9 +273,7 @@ object AppUpdater {
         }
         return apk
     }
-
-    private fun HttpURLConnection.authorize(context: Context) {
-        val token = getToken(context)
-        if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-    }
 }
+
+/** Nenhuma versão publicada ainda nas releases do GitHub. */
+private class NoReleaseException : Exception()

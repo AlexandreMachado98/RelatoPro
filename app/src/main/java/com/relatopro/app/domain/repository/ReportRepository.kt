@@ -25,4 +25,6 @@ interface ReportRepository {
     suspend fun getSignature(reportId: Long): SignatureEntity?
     suspend fun getSignatures(reportId: Long): List<SignatureEntity>
     suspend fun deleteReport(report: ReportEntity)
+    suspend fun deleteAnswersForForm(reportId: Long, formInstanceId: String)
+    suspend fun getPhotosForForm(reportId: Long, formInstanceId: String): List<PhotoEntity>
 }

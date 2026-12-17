@@ -97,9 +97,9 @@ object ImageOptimizer {
      * Copia e otimiza uma imagem selecionada da galeria via Uri.
      */
     fun optimizeUri(context: Context, uri: android.net.Uri): File? {
+        val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
+        val tempFile = File(photosDir, "temp_gallery_${System.currentTimeMillis()}.jpg")
         return try {
-            val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
-            val tempFile = File(photosDir, "temp_gallery_${System.currentTimeMillis()}.jpg")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     input.copyTo(output)
@@ -113,6 +113,9 @@ object ImageOptimizer {
         } catch (e: Exception) {
             e.printStackTrace()
             null
+        } finally {
+            // A cópia em tamanho original só serve para gerar a versão otimizada.
+            tempFile.delete()
         }
     }
 

@@ -1,14 +1,20 @@
 package com.relatopro.app.data.repository
 
+import androidx.room.withTransaction
+import com.relatopro.app.data.local.RelatoProDatabase
 import com.relatopro.app.data.local.dao.TemplateDao
 import com.relatopro.app.data.local.entity.TemplateEntity
 import com.relatopro.app.data.local.entity.TemplateFieldEntity
+import com.relatopro.app.domain.repository.TemplateInUseException
 import com.relatopro.app.domain.repository.TemplateRepository
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
+private const val IMPORTED_REPORTS_TEMPLATE_NAME = "Relatórios importados (CSV)"
+
 class TemplateRepositoryImpl @Inject constructor(
     private val dao: TemplateDao,
+    private val db: RelatoProDatabase,
 ) : TemplateRepository {
     override fun getAllTemplates(): Flow<List<TemplateEntity>> = dao.getAllTemplates()
 
@@ -24,18 +30,38 @@ class TemplateRepositoryImpl @Inject constructor(
 
     override suspend fun getTemplateById(id: Long): TemplateEntity? = dao.getTemplateById(id)
 
-    override suspend fun createTemplate(template: TemplateEntity, fields: List<TemplateFieldEntity>): Long {
-        val id = dao.insertTemplate(template)
-        val fieldsWithId = fields.map { it.copy(id = 0, templateId = id) }
-        dao.insertFields(fieldsWithId)
-        return id
-    }
+    override suspend fun createTemplate(template: TemplateEntity, fields: List<TemplateFieldEntity>): Long =
+        db.withTransaction {
+            val id = dao.insertTemplate(template)
+            val fieldsWithId = fields.map { it.copy(id = 0, templateId = id) }
+            dao.insertFields(fieldsWithId)
+            id
+        }
 
+    /**
+     * Atualiza o checklist mantendo os ids dos itens que continuam nele, para que as respostas
+     * dos relatórios já feitos continuem apontando para os mesmos itens.
+     */
     override suspend fun updateTemplate(template: TemplateEntity, fields: List<TemplateFieldEntity>) {
-        dao.updateTemplate(template.copy(updatedAt = System.currentTimeMillis()))
-        dao.deleteFieldsByTemplateId(template.id)
-        val fieldsWithId = fields.map { it.copy(id = 0, templateId = template.id) }
-        dao.insertFields(fieldsWithId)
+        db.withTransaction {
+            val existingIds = dao.getTemplateFieldsList(template.id).map { it.id }.toSet()
+            val (keptFields, newFields) = fields.partition { it.id != 0L && it.id in existingIds }
+            val removedIds = existingIds - keptFields.map { it.id }.toSet()
+
+            if (removedIds.isNotEmpty()) {
+                if (dao.countAnswersForFields(removedIds.toList()) > 0) {
+                    throw TemplateInUseException(
+                        "Alguns itens removidos já foram respondidos em relatórios. " +
+                            "Para mudar a estrutura, duplique o checklist e edite a cópia."
+                    )
+                }
+                dao.deleteFieldsByIds(removedIds.toList())
+            }
+
+            dao.updateTemplate(template.copy(updatedAt = System.currentTimeMillis()))
+            dao.updateFields(keptFields.map { it.copy(templateId = template.id) })
+            dao.insertFields(newFields.map { it.copy(id = 0, templateId = template.id) })
+        }
     }
 
     override suspend fun duplicateTemplate(templateId: Long, userId: String, newName: String?): Long {
@@ -62,10 +88,36 @@ class TemplateRepositoryImpl @Inject constructor(
         return newId
     }
 
-    override suspend fun deleteTemplate(templateId: Long) {
-        dao.deleteFieldsByTemplateId(templateId)
-        dao.deleteTemplateById(templateId)
-    }
+    override suspend fun deleteTemplate(templateId: Long): Boolean =
+        db.withTransaction {
+            val inUse = dao.countReportsUsingTemplate(templateId) > 0 || dao.countAnswersForTemplate(templateId) > 0
+            if (inUse) {
+                dao.archiveTemplate(templateId, System.currentTimeMillis())
+                false
+            } else {
+                dao.deleteFieldsByTemplateId(templateId)
+                dao.deleteTemplateById(templateId)
+                true
+            }
+        }
+
+    override suspend fun getOrCreateImportedReportsTemplateId(): Long =
+        db.withTransaction {
+            dao.getTemplateByName(IMPORTED_REPORTS_TEMPLATE_NAME)?.id ?: run {
+                val now = System.currentTimeMillis()
+                dao.insertTemplate(
+                    TemplateEntity(
+                        name = IMPORTED_REPORTS_TEMPLATE_NAME,
+                        description = "Modelo interno dos relatórios importados por arquivo CSV.",
+                        category = "Importados",
+                        createdAt = now,
+                        updatedAt = now,
+                        status = "ARCHIVED", // não aparece nas listas de checklists
+                        isGlobal = false
+                    )
+                )
+            }
+        }
 
     override suspend fun seedDefaultTemplatesIfEmpty() {
         // 1. Inspeção de Extintores de Incêndio

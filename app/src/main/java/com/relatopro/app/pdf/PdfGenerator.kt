@@ -474,25 +474,49 @@ class PdfGenerator(private val context: Context) {
                 0.0f,
                 false
             )
-            val obsBoxHeight = obsGeneralLayout.height + 28f
+            val obsPageBottom = pageHeight - margin - 30f
+            val obsBoxPadding = 28f
+            val firstLineHeight = obsGeneralLayout.getLineBottom(0) - obsGeneralLayout.getLineTop(0)
 
-            if (currentY + obsBoxHeight + 30f > pageHeight - margin - 30f) {
+            // Título só começa nesta página se couber ao menos a primeira linha do texto.
+            if (currentY + 12f + obsBoxPadding + firstLineHeight > obsPageBottom) {
                 startNewPage()
             }
 
             canvas.drawText("3. OBSERVAÇÕES FINAIS E RECOMENDAÇÕES", margin, currentY, sectionTitlePaint)
             currentY += 12f
 
-            bgPaint.color = bgLight
-            canvas.drawRoundRect(RectF(margin, currentY, pageWidth - margin, currentY + obsBoxHeight), 6f, 6f, bgPaint)
-            canvas.drawRoundRect(RectF(margin, currentY, pageWidth - margin, currentY + obsBoxHeight), 6f, 6f, linePaint)
+            // Texto longo continua nas páginas seguintes, em blocos de linhas inteiras.
+            var nextLine = 0
+            val totalLines = obsGeneralLayout.lineCount
+            while (nextLine < totalLines) {
+                val chunkTop = obsGeneralLayout.getLineTop(nextLine)
+                val available = obsPageBottom - currentY - obsBoxPadding
+                var endLine = nextLine
+                while (endLine < totalLines && obsGeneralLayout.getLineBottom(endLine) - chunkTop <= available) {
+                    endLine++
+                }
+                if (endLine == nextLine) endLine = nextLine + 1 // linha maior que a página: desenha assim mesmo
 
-            canvas.save()
-            canvas.translate(margin + 12f, currentY + 14f)
-            obsGeneralLayout.draw(canvas)
-            canvas.restore()
+                val chunkHeight = (obsGeneralLayout.getLineBottom(endLine - 1) - chunkTop).toFloat()
+                val boxHeight = chunkHeight + obsBoxPadding
 
-            currentY += obsBoxHeight + 24f
+                bgPaint.color = bgLight
+                canvas.drawRoundRect(RectF(margin, currentY, pageWidth - margin, currentY + boxHeight), 6f, 6f, bgPaint)
+                canvas.drawRoundRect(RectF(margin, currentY, pageWidth - margin, currentY + boxHeight), 6f, 6f, linePaint)
+
+                canvas.save()
+                canvas.translate(margin + 12f, currentY + 14f - chunkTop)
+                canvas.clipRect(0f, chunkTop.toFloat(), obsGeneralLayout.width.toFloat(), chunkTop + chunkHeight)
+                obsGeneralLayout.draw(canvas)
+                canvas.restore()
+
+                currentY += boxHeight
+                nextLine = endLine
+                if (nextLine < totalLines) startNewPage()
+            }
+
+            currentY += 24f
         }
 
         // ==========================================
@@ -844,7 +868,8 @@ class PdfGenerator(private val context: Context) {
         drawHeaderAndFooter(isCover = pageNumber == 1)
         document.finishPage(page)
 
-        val outputDir = File(context.cacheDir, "pdfs").apply { mkdirs() }
+        // filesDir: o Android pode apagar o cache a qualquer momento, e o caminho fica salvo no relatório.
+        val outputDir = File(context.filesDir, "pdfs").apply { mkdirs() }
         val safeLocation = report.location.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val dateForName = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date(report.date))
         val outputFile = File(outputDir, "RELATO-PRO_Relatorio_${safeLocation}_${dateForName}_${report.id}.pdf")

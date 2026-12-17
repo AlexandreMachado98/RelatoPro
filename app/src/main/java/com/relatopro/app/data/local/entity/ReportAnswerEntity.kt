@@ -21,7 +21,12 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.RESTRICT
         )
     ],
-    indices = [Index("reportId"), Index("templateFieldId")]
+    indices = [
+        Index("reportId"),
+        Index("templateFieldId"),
+        // Uma única resposta por item, por formulário, por relatório.
+        Index(value = ["reportId", "templateFieldId", "formInstanceId"], unique = true)
+    ]
 )
 data class ReportAnswerEntity(
     @PrimaryKey(autoGenerate = true)
@@ -30,5 +35,7 @@ data class ReportAnswerEntity(
     val templateFieldId: Long,
     val answerValue: String?, // Pode ser "C", "NC", "NA", ou qualquer texto de campo customizado
     val observation: String?,
-    val status: String // Valid, Invalid, etc.
+    val status: String, // Valid, Invalid, etc.
+    // Vazio para o formulário principal; instanceId do formulário anexado (AttachedFormEntry) nos demais.
+    val formInstanceId: String = ""
 )

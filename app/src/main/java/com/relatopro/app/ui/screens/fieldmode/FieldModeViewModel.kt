@@ -16,6 +16,7 @@ import com.relatopro.app.domain.repository.ReportRepository
 import com.relatopro.app.domain.repository.TemplateRepository
 import com.relatopro.app.pdf.PdfGenerator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
@@ -82,6 +83,77 @@ class FieldModeViewModel @Inject constructor(
     private val _lastSavedTime = MutableStateFlow<Long>(0L)
     val lastSavedTime: StateFlow<Long> = _lastSavedTime.asStateFlow()
 
+    private var photosJob: Job? = null
+
+    // ── Ids dos itens na tela ─────────────────────────────────────────
+    // Na tela, cada item de um formulário anexado recebe um id próprio
+    // ((posição do formulário + 1) * FORM_FIELD_ID_OFFSET + id real), para não colidir com o
+    // mesmo item no formulário principal. No banco, sempre gravamos o id real do item e o
+    // instanceId do formulário, pois report_answers/photos têm chave estrangeira para template_fields.
+
+    /** Converte o id da tela para (id real do item, instanceId do formulário). */
+    private fun toStoredFieldId(uiFieldId: Long): Pair<Long, String>? {
+        if (uiFieldId < FORM_FIELD_ID_OFFSET) return uiFieldId to ""
+        val formIndex = (uiFieldId / FORM_FIELD_ID_OFFSET - 1).toInt()
+        val entry = _attachedForms.value.getOrNull(formIndex) ?: return null
+        return (uiFieldId % FORM_FIELD_ID_OFFSET) to entry.instanceId
+    }
+
+    /** Converte o que está no banco para o id da tela; null se o formulário não está mais anexado. */
+    private fun toUiFieldId(storedFieldId: Long, formInstanceId: String, attached: List<AttachedFormEntry>): Long? {
+        if (formInstanceId.isBlank()) return storedFieldId
+        val formIndex = attached.indexOfFirst { it.instanceId == formInstanceId }
+        if (formIndex < 0) return null
+        return (formIndex + 1) * FORM_FIELD_ID_OFFSET + storedFieldId
+    }
+
+    private suspend fun reloadAnswers(reportId: Long) {
+        val attached = _attachedForms.value
+        _answers.value = reportRepository.getReportAnswersSync(reportId)
+            .mapNotNull { stored ->
+                val uiId = toUiFieldId(stored.templateFieldId, stored.formInstanceId, attached) ?: return@mapNotNull null
+                uiId to stored.copy(templateFieldId = uiId)
+            }
+            .toMap()
+    }
+
+    private fun observePhotos(reportId: Long) {
+        photosJob?.cancel()
+        photosJob = viewModelScope.launch {
+            combine(reportRepository.getReportPhotos(reportId), _attachedForms) { stored, attached ->
+                stored.mapNotNull { photo ->
+                    val fieldId = photo.templateFieldId ?: return@mapNotNull photo
+                    val uiId = toUiFieldId(fieldId, photo.formInstanceId, attached) ?: return@mapNotNull null
+                    photo.copy(templateFieldId = uiId)
+                }
+            }.collect { _photos.value = it }
+        }
+    }
+
+    /** Monta a foto para gravar, com o id real do item e o formulário de origem. */
+    private fun newPhotoEntity(reportId: Long, uiFieldId: Long?, localPath: String, timestamp: Long): PhotoEntity? {
+        val stored = if (uiFieldId == null) null else (toStoredFieldId(uiFieldId) ?: return null)
+        return PhotoEntity(
+            reportId = reportId,
+            templateFieldId = stored?.first,
+            localPath = localPath,
+            timestamp = timestamp,
+            description = null,
+            lat = null,
+            lng = null,
+            formInstanceId = stored?.second ?: ""
+        )
+    }
+
+    /** Grava a resposta e devolve a versão da tela, já com o id gerado pelo banco. */
+    private suspend fun persistAnswer(uiAnswer: ReportAnswerEntity): ReportAnswerEntity? {
+        val (fieldId, formInstanceId) = toStoredFieldId(uiAnswer.templateFieldId) ?: return null
+        val newId = reportRepository.saveAnswer(
+            uiAnswer.copy(templateFieldId = fieldId, formInstanceId = formInstanceId)
+        )
+        return uiAnswer.copy(id = newId)
+    }
+
     /**
      * Carrega um rascunho existente para continuar a edição exatamente de onde parou,
      * restaurando formulários base e adicionais.
@@ -97,8 +169,7 @@ class FieldModeViewModel @Inject constructor(
             reloadAllFields(report, attachedList)
 
             // Load existing answers
-            val answersList = reportRepository.getReportAnswersSync(reportId)
-            _answers.value = answersList.associateBy { it.templateFieldId }
+            reloadAnswers(reportId)
 
             // Load existing signatures
             val signatures = reportRepository.getSignatures(reportId)
@@ -110,9 +181,7 @@ class FieldModeViewModel @Inject constructor(
             }
 
             // Observe photos for this report
-            reportRepository.getReportPhotos(reportId).collect { photoList ->
-                _photos.value = photoList
-            }
+            observePhotos(reportId)
         }
     }
 
@@ -158,9 +227,7 @@ class FieldModeViewModel @Inject constructor(
             _currentReport.value = created
 
             // Collect photos for this report
-            reportRepository.getReportPhotos(reportId).collect { photoList ->
-                _photos.value = photoList
-            }
+            observePhotos(reportId)
         }
     }
 
@@ -206,7 +273,7 @@ class FieldModeViewModel @Inject constructor(
             val rawFields = templateRepository.getTemplateFieldsList(entry.templateId)
             val mappedFields = rawFields.map { f ->
                 f.copy(
-                    id = (idx + 1) * 1_000_000L + f.id,
+                    id = (idx + 1) * FORM_FIELD_ID_OFFSET + f.id,
                     category = "[${entry.title}] ${f.category}",
                     orderIndex = (idx + 1) * 1000 + f.orderIndex
                 )
@@ -239,6 +306,7 @@ class FieldModeViewModel @Inject constructor(
             _currentReport.value = updatedReport
 
             reloadAllFields(updatedReport, currentAttached)
+            reloadAnswers(updatedReport.id)
             triggerAutoSaveFeedback()
         }
     }
@@ -253,8 +321,15 @@ class FieldModeViewModel @Inject constructor(
             val indexToRemove = currentAttached.indexOfFirst { it.instanceId == instanceId }
             if (indexToRemove < 0) return@launch
 
-            currentAttached.removeAt(indexToRemove)
+            val removed = currentAttached.removeAt(indexToRemove)
             _attachedForms.value = currentAttached
+
+            // Apaga as respostas e fotos que pertenciam a esse formulário.
+            reportRepository.deleteAnswersForForm(report.id, removed.instanceId)
+            reportRepository.getPhotosForForm(report.id, removed.instanceId).forEach { photo ->
+                reportRepository.deletePhoto(photo)
+                runCatching { File(photo.localPath).delete() }
+            }
 
             val jsonStr = serializeAttachedFormsJson(currentAttached)
             val updatedReport = report.copy(attachedFormsJson = jsonStr)
@@ -262,6 +337,7 @@ class FieldModeViewModel @Inject constructor(
             _currentReport.value = updatedReport
 
             reloadAllFields(updatedReport, currentAttached)
+            reloadAnswers(updatedReport.id)
             triggerAutoSaveFeedback()
         }
     }
@@ -350,10 +426,10 @@ class FieldModeViewModel @Inject constructor(
                 status = "VALID"
             )
 
-            reportRepository.saveAnswer(newAnswer)
+            val saved = persistAnswer(newAnswer) ?: return@launch
 
             val updatedMap = _answers.value.toMutableMap()
-            updatedMap[fieldId] = newAnswer
+            updatedMap[fieldId] = saved
             _answers.value = updatedMap
             triggerAutoSaveFeedback()
         }
@@ -374,8 +450,8 @@ class FieldModeViewModel @Inject constructor(
                     observation = existing?.observation ?: "",
                     status = "VALID"
                 )
-                reportRepository.saveAnswer(newAnswer)
-                updatedMap[field.id] = newAnswer
+                val saved = persistAnswer(newAnswer) ?: continue
+                updatedMap[field.id] = saved
             }
             _answers.value = updatedMap
             triggerAutoSaveFeedback()
@@ -385,15 +461,7 @@ class FieldModeViewModel @Inject constructor(
     fun savePhoto(templateFieldId: Long?, localPath: String) {
         val reportId = _currentReport.value?.id ?: return
         viewModelScope.launch {
-            val photo = PhotoEntity(
-                reportId = reportId,
-                templateFieldId = templateFieldId,
-                localPath = localPath,
-                timestamp = System.currentTimeMillis(),
-                description = null,
-                lat = null,
-                lng = null
-            )
+            val photo = newPhotoEntity(reportId, templateFieldId, localPath, System.currentTimeMillis()) ?: return@launch
             reportRepository.savePhoto(photo)
             triggerAutoSaveFeedback()
         }
@@ -405,15 +473,7 @@ class FieldModeViewModel @Inject constructor(
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             localPaths.forEachIndexed { index, path ->
-                val photo = PhotoEntity(
-                    reportId = reportId,
-                    templateFieldId = templateFieldId,
-                    localPath = path,
-                    timestamp = now + index,
-                    description = null,
-                    lat = null,
-                    lng = null
-                )
+                val photo = newPhotoEntity(reportId, templateFieldId, path, now + index) ?: return@forEachIndexed
                 reportRepository.savePhoto(photo)
             }
             triggerAutoSaveFeedback()
@@ -454,16 +514,12 @@ class FieldModeViewModel @Inject constructor(
                     )
 
                     val optimized = com.relatopro.app.utils.ImageOptimizer.optimizeUri(context, uri)
-                    if (optimized != null && optimized.exists()) {
-                        val photo = PhotoEntity(
-                            reportId = reportId,
-                            templateFieldId = templateFieldId,
-                            localPath = optimized.absolutePath,
-                            timestamp = now + index,
-                            description = null,
-                            lat = null,
-                            lng = null
-                        )
+                    val photo = if (optimized != null && optimized.exists()) {
+                        newPhotoEntity(reportId, templateFieldId, optimized.absolutePath, now + index)
+                    } else {
+                        null
+                    }
+                    if (photo != null) {
                         // Save incrementally so UI shows photos as they finish
                         reportRepository.savePhoto(photo)
                     }
@@ -595,16 +651,19 @@ class FieldModeViewModel @Inject constructor(
                 null
             }
 
-            val finalized = reportToGenerate.copy(
-                pdfLocalPath = pdfResult?.file?.absolutePath
-            )
-            reportRepository.updateReport(finalized)
-            _currentReport.value = finalized
+            // Sem PDF, o relatório continua como rascunho para o usuário tentar de novo.
+            if (pdfResult != null) {
+                val finalized = reportToGenerate.copy(pdfLocalPath = pdfResult.file.absolutePath)
+                reportRepository.updateReport(finalized)
+                _currentReport.value = finalized
+            }
 
             onPdfGenerated(pdfResult)
         }
     }
 }
+
+private const val FORM_FIELD_ID_OFFSET = 1_000_000L
 
 object SimpleDateFormatUtil {
     fun currentDateFormatted(): String {

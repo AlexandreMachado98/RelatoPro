@@ -36,6 +36,15 @@ fun TemplateBuilderScreen(
     val categories by viewModel.categories.collectAsState()
     val fields by viewModel.fields.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
+    val saveError by viewModel.saveError.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(saveError) {
+        saveError?.let { message ->
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+            viewModel.clearSaveError()
+        }
+    }
 
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var categoryToEdit by remember { mutableStateOf<String?>(null) }

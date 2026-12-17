@@ -14,8 +14,12 @@ android {
         applicationId = "com.relatopro.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // O workflow de release passa -PversionCode/-PversionName; builds locais ficam com 1 / "1.0".
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("versionName") as String?) ?: "1.0"
+
+        // Repositório onde o atualizador automático procura novas versões (releases).
+        buildConfigField("String", "UPDATE_REPO", "\"AlexandreMachado98/relatopro\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -23,8 +27,27 @@ android {
         }
     }
 
+    signingConfigs {
+        // Chave usada pelo workflow de release (segredo RELATOPRO_KEYSTORE_BASE64). Deve ser a mesma
+        // que assina o app já instalado no celular; senão o Android recusa a atualização.
+        create("updates") {
+            val keystorePath = System.getenv("RELATOPRO_KEYSTORE_PATH")
+            if (keystorePath != null) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RELATOPRO_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("RELATOPRO_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("RELATOPRO_KEY_PASSWORD") ?: "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = if (System.getenv("RELATOPRO_KEYSTORE_PATH") != null) {
+                signingConfigs.getByName("updates")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -41,6 +64,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {

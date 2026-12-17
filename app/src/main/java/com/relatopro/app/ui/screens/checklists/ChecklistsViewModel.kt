@@ -91,7 +91,17 @@ class ChecklistsViewModel @Inject constructor(
 
     fun deleteChecklist(templateId: Long) {
         viewModelScope.launch {
-            repository.deleteTemplate(templateId)
+            val message = try {
+                val deleted = repository.deleteTemplate(templateId)
+                // Checklists já usados em relatórios são arquivados para preservar o histórico.
+                if (deleted) null else "Checklist arquivado: ele já foi usado em relatórios, que continuam disponíveis."
+            } catch (e: Exception) {
+                e.printStackTrace()
+                "Não foi possível excluir o checklist."
+            }
+            if (message != null) {
+                android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 

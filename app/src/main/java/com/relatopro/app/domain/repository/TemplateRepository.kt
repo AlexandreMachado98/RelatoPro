@@ -15,6 +15,19 @@ interface TemplateRepository {
     suspend fun createTemplate(template: TemplateEntity, fields: List<TemplateFieldEntity>): Long
     suspend fun updateTemplate(template: TemplateEntity, fields: List<TemplateFieldEntity>)
     suspend fun duplicateTemplate(templateId: Long, userId: String, newName: String? = null): Long
-    suspend fun deleteTemplate(templateId: Long)
+    /**
+     * Exclui o checklist. Se ele já foi usado em relatórios, é arquivado em vez de excluído,
+     * para não quebrar o histórico. Devolve true se foi excluído e false se foi arquivado.
+     */
+    suspend fun deleteTemplate(templateId: Long): Boolean
     suspend fun seedDefaultTemplatesIfEmpty()
+
+    /**
+     * Id do modelo interno (arquivado, sem itens) ao qual ficam ligados os relatórios
+     * importados por CSV, já que eles não têm checklist de origem. Cria o modelo se faltar.
+     */
+    suspend fun getOrCreateImportedReportsTemplateId(): Long
 }
+
+/** Lançada ao tentar remover de um checklist itens que já têm respostas em relatórios. */
+class TemplateInUseException(message: String) : Exception(message)

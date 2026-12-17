@@ -32,5 +32,7 @@ data class PhotoEntity(
     val timestamp: Long,
     val description: String?,
     val lat: Double?,
-    val lng: Double?
+    val lng: Double?,
+    // Vazio para o formulário principal; instanceId do formulário anexado (AttachedFormEntry) nos demais.
+    val formInstanceId: String = ""
 )

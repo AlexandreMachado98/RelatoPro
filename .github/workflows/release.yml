@@ -1,0 +1,97 @@
+# RelatoPro: testes, APK e publicação em "Releases" para o atualizador do app.
+#
+# - Em todo PR: roda os testes e gera o APK de teste (aba Actions → Artifacts).
+# - A cada push na main (ou manual, em Actions → "Aplicativo RelatoPro" → Run workflow): publica o APK em
+#   Releases. O app encontra essa versão em Configurações → Atualizações → "Verificar atualizações".
+#
+# Assinatura: o Android só aceita a atualização se o APK tiver a MESMA chave do app instalado no celular.
+# Salve em Settings → Secrets and variables → Actions:
+#   RELATOPRO_KEYSTORE_BASE64 (obrigatório): o arquivo da chave em base64.
+#   RELATOPRO_KEYSTORE_PASSWORD, RELATOPRO_KEY_ALIAS, RELATOPRO_KEY_PASSWORD (opcionais; padrão: a chave de
+#   depuração do Android Studio, senha "android" e alias "androiddebugkey").
+# Sem a chave, nada é publicado em Releases (o app não ofereceria uma versão que o Android recusaria).
+name: Aplicativo RelatoPro
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: relatopro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Testes e APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HAS_KEYSTORE: ${{ secrets.RELATOPRO_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Número da versão sobe sozinho a cada execução (builds locais ficam com 1).
+      - name: Versão
+        run: |
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Testes e APK de teste
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug \
+            -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/RelatoPro-$VERSION_NAME-teste.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relatopro-apk-teste
+          path: ${{ runner.temp }}/RelatoPro-*-teste.apk
+          retention-days: 14
+
+      - name: Aviso (sem chave de assinatura)
+        if: github.event_name != 'pull_request' && env.HAS_KEYSTORE != 'true'
+        run: |
+          echo "::warning::Segredo RELATOPRO_KEYSTORE_BASE64 ausente: nada foi publicado em Releases. Veja o README."
+
+      - name: APK assinado
+        if: github.event_name != 'pull_request' && env.HAS_KEYSTORE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELATOPRO_KEYSTORE_BASE64 }}
+          RELATOPRO_KEYSTORE_PASSWORD: ${{ secrets.RELATOPRO_KEYSTORE_PASSWORD }}
+          RELATOPRO_KEY_ALIAS: ${{ secrets.RELATOPRO_KEY_ALIAS }}
+          RELATOPRO_KEY_PASSWORD: ${{ secrets.RELATOPRO_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/relatopro.keystore"
+          # Segredos vazios caem no padrão da chave de depuração (ver app/build.gradle.kts).
+          [ -z "$RELATOPRO_KEYSTORE_PASSWORD" ] && unset RELATOPRO_KEYSTORE_PASSWORD
+          [ -z "$RELATOPRO_KEY_ALIAS" ] && unset RELATOPRO_KEY_ALIAS
+          [ -z "$RELATOPRO_KEY_PASSWORD" ] && unset RELATOPRO_KEY_PASSWORD
+          RELATOPRO_KEYSTORE_PATH="$RUNNER_TEMP/relatopro.keystore" ./gradlew --no-daemon assembleRelease \
+            -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/RelatoPro-$VERSION_CODE.apk"
+          rm -f "$RUNNER_TEMP/relatopro.keystore"
+
+      - name: Publicar em Releases
+        if: github.event_name != 'pull_request' && env.HAS_KEYSTORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION_NAME"
+          git log -1 --pretty=%B > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP/RelatoPro-$VERSION_CODE.apk" --target "${{ github.sha }}" \
+            --title "RelatoPro $VERSION_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "### APK publicado 📱" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$TAG" --json url -q .url >> "$GITHUB_STEP_SUMMARY"

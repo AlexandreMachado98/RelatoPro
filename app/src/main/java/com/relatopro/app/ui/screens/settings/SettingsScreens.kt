@@ -643,6 +643,12 @@ fun SettingsScreen(
                 }
             }
 
+            // SEÇÃO: ATUALIZAÇÕES DO APLICATIVO
+            item {
+                SettingsSectionHeader("ATUALIZAÇÕES")
+                AppUpdateSettingsCard()
+            }
+
             // SEÇÃO 4: SISTEMA E AJUDA
             item {
                 SettingsSectionHeader("SISTEMA & SOBRE")
@@ -802,6 +808,118 @@ fun HelpScreen(onNavigateBack: () -> Unit) {
                         lineHeight = 18.sp
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Atualizações do app, como no app do CHECK-ON: o usuário toca em "Verificar atualizações"; se houver
+ * versão nova, ela é baixada na hora e "Instalar agora" atualiza por cima, mantendo os relatórios.
+ */
+@Composable
+private fun AppUpdateSettingsCard() {
+    val context = LocalContext.current
+    val colors = AppTheme.colors
+    val updater = com.relatopro.app.update.AppUpdater
+    val updateState by updater.state.collectAsState()
+    val installFailure by com.relatopro.app.update.InstallEvents.failure.collectAsState()
+    var token by remember { mutableStateOf(updater.getToken(context)) }
+    var showToken by remember { mutableStateOf(token.isBlank()) }
+
+    // Volta da tela "instalar apps desta fonte": com a permissão dada, segue direto para a instalação.
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        val ready = updater.state.value as? com.relatopro.app.update.UpdateState.Ready
+        if (ready != null && updater.canInstall(context)) updater.install(context, ready.apk)
+    }
+
+    fun install(apk: java.io.File) {
+        if (updater.canInstall(context)) {
+            updater.install(context, apk)
+        } else {
+            permissionLauncher.launch(updater.permissionIntent(context))
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.border)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "RelatoPro · versão ${updater.installedVersionName} (build ${updater.installedVersionCode})",
+                fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.textPrimary
+            )
+
+            when (val state = updateState) {
+                is com.relatopro.app.update.UpdateState.Downloading -> {
+                    Text(
+                        "Baixando a versão ${state.update.versionName}... ${(state.progress * 100).toInt()}%",
+                        fontSize = 13.sp, color = colors.textPrimary
+                    )
+                    LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+                }
+                is com.relatopro.app.update.UpdateState.Ready -> {
+                    Text(
+                        "Versão ${state.update.versionName} pronta para instalar",
+                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colors.primary
+                    )
+                    Text(
+                        "Seus relatórios, checklists e fotos continuam no celular. " +
+                            "O app fecha por alguns segundos e volta atualizado.",
+                        fontSize = 12.sp, color = colors.textSecondary
+                    )
+                    installFailure?.let { Text(it, fontSize = 12.sp, color = colors.statusNaoConforme) }
+                    Button(onClick = { install(state.apk) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Instalar agora")
+                    }
+                }
+                is com.relatopro.app.update.UpdateState.UpToDate ->
+                    Text("Você já está na versão mais recente.", fontSize = 13.sp, color = colors.textSecondary)
+                is com.relatopro.app.update.UpdateState.Error ->
+                    Text(state.message, fontSize = 13.sp, color = colors.statusNaoConforme)
+                com.relatopro.app.update.UpdateState.Checking,
+                com.relatopro.app.update.UpdateState.Idle -> Unit
+            }
+
+            val busy = updateState is com.relatopro.app.update.UpdateState.Checking ||
+                updateState is com.relatopro.app.update.UpdateState.Downloading
+            if (updateState !is com.relatopro.app.update.UpdateState.Ready) {
+                Button(
+                    onClick = {
+                        updater.setToken(context, token)
+                        updater.checkNow(context)
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (updateState is com.relatopro.app.update.UpdateState.Checking) "Verificando..." else "Verificar atualizações")
+                }
+            }
+
+            // Token do GitHub: o repositório é privado, então o app precisa dele para ver as versões novas.
+            if (showToken) {
+                Text(
+                    "Token do GitHub (só leitura do repositório relatopro). É pedido uma vez; veja como criar no README do projeto.",
+                    fontSize = 12.sp, color = colors.textSecondary
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it.trim() },
+                    label = { Text("Token do GitHub") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (token.isNotBlank()) {
+                    TextButton(onClick = { updater.setToken(context, token); showToken = false }) { Text("Salvar token") }
+                }
+            } else {
+                TextButton(onClick = { showToken = true }) { Text("Trocar token do GitHub") }
             }
         }
     }

@@ -7,6 +7,8 @@
     
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Atualizador automático: abre o instalador com o APK baixado das releases do GitHub -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Acesso a localização (opcional pelo requisito 26) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -36,6 +38,23 @@
             </intent-filter>
         </activity>
         
+        <!-- WorkManager é iniciado sob demanda com a fábrica do Hilt (RelatoProApp implementa Configuration.Provider) -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
+        <!-- Resultado da instalação das atualizações do app (Configurações > Atualizações) -->
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
+
         <!-- FileProvider para compartilhar PDF gerado -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -52,4 +52,10 @@ class ReportRepositoryImpl @Inject constructor(
     override suspend fun getSignatures(reportId: Long): List<SignatureEntity> = dao.getSignatures(reportId)
 
     override suspend fun deleteReport(report: ReportEntity) = dao.deleteReport(report)
+
+    override suspend fun deleteAnswersForForm(reportId: Long, formInstanceId: String) =
+        dao.deleteAnswersForForm(reportId, formInstanceId)
+
+    override suspend fun getPhotosForForm(reportId: Long, formInstanceId: String): List<PhotoEntity> =
+        dao.getPhotosForForm(reportId, formInstanceId)
 }

@@ -43,6 +43,14 @@ class TemplateBuilderViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
+    /** Mensagem de erro do último salvamento; a tela mostra e depois chama clearSaveError(). */
+    private val _saveError = MutableStateFlow<String?>(null)
+    val saveError: StateFlow<String?> = _saveError.asStateFlow()
+
+    fun clearSaveError() {
+        _saveError.value = null
+    }
+
     fun loadTemplate(templateId: Long) {
         if (templateId <= 0L) return
         editingTemplateId = templateId
@@ -272,11 +280,14 @@ class TemplateBuilderViewModel @Inject constructor(
                     )
                     templateRepository.createTemplate(newTemplate, _fields.value)
                 }
+                onComplete()
+            } catch (e: com.relatopro.app.domain.repository.TemplateInUseException) {
+                _saveError.value = e.message
             } catch (e: Exception) {
                 e.printStackTrace()
+                _saveError.value = "Não foi possível salvar o checklist. Tente de novo."
             } finally {
                 _isSaving.value = false
-                onComplete()
             }
         }
     }

@@ -28,6 +28,27 @@ interface TemplateDao {
     @Query("DELETE FROM template_fields WHERE templateId = :templateId")
     suspend fun deleteFieldsByTemplateId(templateId: Long)
 
+    @androidx.room.Update
+    suspend fun updateFields(fields: List<TemplateFieldEntity>)
+
+    @Query("DELETE FROM template_fields WHERE id IN (:ids)")
+    suspend fun deleteFieldsByIds(ids: List<Long>)
+
+    @Query("SELECT COUNT(*) FROM report_answers WHERE templateFieldId IN (:fieldIds)")
+    suspend fun countAnswersForFields(fieldIds: List<Long>): Int
+
+    @Query("SELECT COUNT(*) FROM reports WHERE templateId = :templateId")
+    suspend fun countReportsUsingTemplate(templateId: Long): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM report_answers a INNER JOIN template_fields f ON a.templateFieldId = f.id " +
+            "WHERE f.templateId = :templateId"
+    )
+    suspend fun countAnswersForTemplate(templateId: Long): Int
+
+    @Query("UPDATE templates SET status = 'ARCHIVED', updatedAt = :updatedAt WHERE id = :templateId")
+    suspend fun archiveTemplate(templateId: Long, updatedAt: Long)
+
     @Query("SELECT * FROM templates WHERE status != 'ARCHIVED' ORDER BY updatedAt DESC")
     fun getAllTemplates(): Flow<List<TemplateEntity>>
 

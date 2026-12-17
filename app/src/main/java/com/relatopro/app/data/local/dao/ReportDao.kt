@@ -67,4 +67,11 @@ interface ReportDao {
 
     @androidx.room.Delete
     suspend fun deleteReport(report: ReportEntity)
+
+    @Query("DELETE FROM report_answers WHERE reportId = :reportId AND formInstanceId = :formInstanceId")
+    suspend fun deleteAnswersForForm(reportId: Long, formInstanceId: String)
+
+    @Query("SELECT * FROM photos WHERE reportId = :reportId AND formInstanceId = :formInstanceId")
+    suspend fun getPhotosForForm(reportId: Long, formInstanceId: String): List<PhotoEntity>
+
 }

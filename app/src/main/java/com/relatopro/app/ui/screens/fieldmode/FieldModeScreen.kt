@@ -277,7 +277,11 @@ fun FieldModeScreen(
                                         if (result != null) {
                                             pdfResultDialog = result
                                         } else {
-                                            onNavigateBack()
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Não foi possível gerar o PDF. O relatório continua como rascunho; tente de novo.",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
                                         }
                                     }
                                 )

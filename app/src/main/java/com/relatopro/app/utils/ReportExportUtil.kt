@@ -61,16 +61,13 @@ object ReportExportUtil {
                         val app = c + p + nc
                         val compPct = if (app > 0) String.format(Locale.getDefault(), "%.1f%%", ((c + 0.5f * p) / app.toFloat() * 100f)) else "N/A"
                         val dateStr = sdf.format(Date(report.date))
-                        val cleanTitle = report.title.replace(";", ",")
-                        val cleanResp = report.responsible.replace(";", ",")
-                        val cleanLoc = report.location.replace(";", ",")
 
                         writer.append("${report.id};")
-                        writer.append("${report.reportNumber.ifBlank { "LAUDO-${report.id}" }};")
-                        writer.append("\"$cleanTitle\";")
-                        writer.append("\"$dateStr\";")
-                        writer.append("\"$cleanResp\";")
-                        writer.append("\"$cleanLoc\";")
+                        writer.append("${csvText(report.reportNumber.ifBlank { "LAUDO-${report.id}" })};")
+                        writer.append("${csvText(report.title)};")
+                        writer.append("${csvText(dateStr)};")
+                        writer.append("${csvText(report.responsible)};")
+                        writer.append("${csvText(report.location)};")
                         writer.append("${report.status};")
                         writer.append("$total;")
                         writer.append("$c;")
@@ -86,6 +83,15 @@ object ReportExportUtil {
             e.printStackTrace()
             null
         }
+    }
+
+    /**
+     * Texto entre aspas, com aspas internas duplicadas. Valores que começam com = + - @
+     * ganham um apóstrofo para o Excel não executá-los como fórmula.
+     */
+    private fun csvText(value: String): String {
+        val safe = if (value.isNotEmpty() && value[0] in "=+-@\t\r") "'$value" else value
+        return "\"" + safe.replace("\"", "\"\"") + "\""
     }
 
     fun shareCsvFile(context: Context, file: File) {

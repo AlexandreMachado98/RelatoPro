@@ -69,13 +69,15 @@ object CsvImporter {
                     return@withContext CsvParseResult(false, rawLines.size - 1, emptyList(), errors, emptyList())
                 }
 
+                // Estritos (isLenient = false) e exigindo que o texto inteiro seja consumido:
+                // senão "10-05-2024" casava com yyyy-MM-dd e virava uma data do ano 15.
                 val sdfList = listOf(
-                    SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()),
-                    SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()),
-                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()),
-                    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()),
-                    SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
-                )
+                    "dd/MM/yyyy HH:mm",
+                    "dd/MM/yyyy",
+                    "yyyy-MM-dd HH:mm:ss",
+                    "yyyy-MM-dd",
+                    "dd-MM-yyyy"
+                ).map { pattern -> SimpleDateFormat(pattern, Locale.getDefault()).apply { isLenient = false } }
 
                 for (lineIndex in 1 until rawLines.size) {
                     val line = rawLines[lineIndex]
@@ -96,14 +98,11 @@ object CsvImporter {
                             val dateText = tokens[dateIdx].trim()
                             if (dateText.isNotBlank()) {
                                 for (sdf in sdfList) {
-                                    try {
-                                        val d = sdf.parse(dateText)
-                                        if (d != null) {
-                                            parsedDate = d.time
-                                            break
-                                        }
-                                    } catch (e: Exception) {
-                                        // Try next pattern
+                                    val position = java.text.ParsePosition(0)
+                                    val d = sdf.parse(dateText, position)
+                                    if (d != null && position.index == dateText.length) {
+                                        parsedDate = d.time
+                                        break
                                     }
                                 }
                             }
@@ -127,7 +126,7 @@ object CsvImporter {
 
                         val reportEntity = ReportEntity(
                             id = 0L, // Auto-generated ID in database
-                            templateId = 1L,
+                            templateId = 0L, // definido na importação (MyReportsViewModel.importParsedReports)
                             companyId = null,
                             companyName = companyName,
                             unit = unit,
@@ -178,14 +177,18 @@ object CsvImporter {
                     insideQuotes = !insideQuotes
                 }
             } else if (c.toString() == delimiter && !insideQuotes) {
-                result.add(sb.toString().trim())
+                result.add(unescapeFormula(sb.toString().trim()))
                 sb.setLength(0)
             } else {
                 sb.append(c)
             }
             i++
         }
-        result.add(sb.toString().trim())
+        result.add(unescapeFormula(sb.toString().trim()))
         return result
     }
+
+    /** Desfaz o apóstrofo que a exportação põe antes de textos iniciados por = + - @. */
+    private fun unescapeFormula(value: String): String =
+        if (value.length > 1 && value[0] == '\'' && value[1] in "=+-@") value.substring(1) else value
 }

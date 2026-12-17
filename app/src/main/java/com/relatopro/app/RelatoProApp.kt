@@ -45,18 +45,7 @@ class RelatoProApp : Application(), Configuration.Provider, ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         
-        val constraints = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-            .build()
-            
-        val syncRequest = androidx.work.PeriodicWorkRequestBuilder<com.relatopro.app.worker.SyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-
-        androidx.work.WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "SyncWorker",
-            androidx.work.ExistingPeriodicWorkPolicy.KEEP,
-            syncRequest
-        )
+        // A sincronização em nuvem ainda não existe: cancela o agendamento antigo, que só simulava o envio.
+        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("SyncWorker")
     }
 }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relatopro.app.data.local.entity.ReportEntity
 import com.relatopro.app.domain.repository.ReportRepository
+import com.relatopro.app.domain.repository.TemplateRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +14,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class MyReportsViewModel @Inject constructor(
-    private val reportRepository: ReportRepository
+    private val reportRepository: ReportRepository,
+    private val templateRepository: TemplateRepository
 ) : ViewModel() {
 
     private val _reports = MutableStateFlow<List<ReportEntity>>(emptyList())
@@ -59,9 +61,15 @@ class MyReportsViewModel @Inject constructor(
     fun importParsedReports(reportsToImport: List<ReportEntity>, onComplete: (Int) -> Unit = {}) {
         viewModelScope.launch {
             var count = 0
-            for (r in reportsToImport) {
-                reportRepository.createReport(r)
-                count++
+            try {
+                // Relatórios do CSV não têm checklist de origem: ficam ligados a um modelo interno.
+                val templateId = templateRepository.getOrCreateImportedReportsTemplateId()
+                for (r in reportsToImport) {
+                    reportRepository.createReport(r.copy(templateId = templateId))
+                    count++
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
             onComplete(count)
         }

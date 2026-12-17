@@ -824,8 +824,6 @@ private fun AppUpdateSettingsCard() {
     val updater = com.relatopro.app.update.AppUpdater
     val updateState by updater.state.collectAsState()
     val installFailure by com.relatopro.app.update.InstallEvents.failure.collectAsState()
-    var token by remember { mutableStateOf(updater.getToken(context)) }
-    var showToken by remember { mutableStateOf(token.isBlank()) }
 
     // Volta da tela "instalar apps desta fonte": com a permissão dada, segue direto para a instalação.
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -880,6 +878,8 @@ private fun AppUpdateSettingsCard() {
                 }
                 is com.relatopro.app.update.UpdateState.UpToDate ->
                     Text("Você já está na versão mais recente.", fontSize = 13.sp, color = colors.textSecondary)
+                com.relatopro.app.update.UpdateState.NoRelease ->
+                    Text("Nenhuma versão publicada ainda no GitHub.", fontSize = 13.sp, color = colors.textSecondary)
                 is com.relatopro.app.update.UpdateState.Error ->
                     Text(state.message, fontSize = 13.sp, color = colors.statusNaoConforme)
                 com.relatopro.app.update.UpdateState.Checking,
@@ -890,36 +890,12 @@ private fun AppUpdateSettingsCard() {
                 updateState is com.relatopro.app.update.UpdateState.Downloading
             if (updateState !is com.relatopro.app.update.UpdateState.Ready) {
                 Button(
-                    onClick = {
-                        updater.setToken(context, token)
-                        updater.checkNow(context)
-                    },
+                    onClick = { updater.checkNow(context) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (updateState is com.relatopro.app.update.UpdateState.Checking) "Verificando..." else "Verificar atualizações")
                 }
-            }
-
-            // Token do GitHub: o repositório é privado, então o app precisa dele para ver as versões novas.
-            if (showToken) {
-                Text(
-                    "Token do GitHub (só leitura do repositório relatopro). É pedido uma vez; veja como criar no README do projeto.",
-                    fontSize = 12.sp, color = colors.textSecondary
-                )
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it.trim() },
-                    label = { Text("Token do GitHub") },
-                    singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (token.isNotBlank()) {
-                    TextButton(onClick = { updater.setToken(context, token); showToken = false }) { Text("Salvar token") }
-                }
-            } else {
-                TextButton(onClick = { showToken = true }) { Text("Trocar token do GitHub") }
             }
         }
     }

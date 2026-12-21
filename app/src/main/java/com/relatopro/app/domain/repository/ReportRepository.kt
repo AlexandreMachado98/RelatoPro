@@ -18,6 +18,7 @@ interface ReportRepository {
     suspend fun getAllAnswersSync(): List<ReportAnswerEntity>
     suspend fun savePhoto(photo: PhotoEntity): Long
     suspend fun deletePhoto(photo: PhotoEntity)
+    suspend fun getPhotoById(photoId: Long): PhotoEntity?
     fun getReportPhotos(reportId: Long): Flow<List<PhotoEntity>>
     fun getAllPhotos(): Flow<List<PhotoEntity>>
     suspend fun saveSignature(signature: SignatureEntity): Long

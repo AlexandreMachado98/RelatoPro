@@ -60,6 +60,8 @@ fun MyReportsScreen(
     var isExporting by remember { mutableStateOf(false) }
     var isParsingCsv by remember { mutableStateOf(false) }
     var csvParseResult by remember { mutableStateOf<CsvImporter.CsvParseResult?>(null) }
+    var replicateSource by remember { mutableStateOf<ReportEntity?>(null) }
+    var isReplicating by remember { mutableStateOf(false) }
 
     val csvFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -258,7 +260,8 @@ fun MyReportsScreen(
                         onOpenPdf = openPdf,
                         onSharePdf = sharePdf,
                         onEditDraft = onNavigateToEditDraft,
-                        onDeleteReport = { viewModel.deleteReport(it) }
+                        onDeleteReport = { viewModel.deleteReport(it) },
+                        onReplicate = { replicateSource = it }
                     )
                 } else {
                     MobileReportsList(
@@ -266,11 +269,34 @@ fun MyReportsScreen(
                         onOpenPdf = openPdf,
                         onSharePdf = sharePdf,
                         onEditDraft = onNavigateToEditDraft,
-                        onDeleteReport = { viewModel.deleteReport(it) }
+                        onDeleteReport = { viewModel.deleteReport(it) },
+                        onReplicate = { replicateSource = it }
                     )
                 }
             }
         }
+    }
+
+    // REPLICAR RELATÓRIO COM NOVA DATA E HORÁRIO
+    replicateSource?.let { source ->
+        ReplicateReportDialog(
+            source = source,
+            isWorking = isReplicating,
+            onDismiss = { if (!isReplicating) replicateSource = null },
+            onConfirm = { newDate ->
+                isReplicating = true
+                viewModel.replicateReport(source, newDate) { created, error ->
+                    isReplicating = false
+                    replicateSource = null
+                    if (created != null) {
+                        android.widget.Toast.makeText(context, "Relatório replicado. Revise e troque as fotos que precisar.", android.widget.Toast.LENGTH_LONG).show()
+                        onNavigateToEditDraft(created.templateId, created.id)
+                    } else {
+                        android.widget.Toast.makeText(context, error ?: "Não foi possível replicar o relatório.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        )
     }
 
     // CSV IMPORT PREVIEW DIALOG
@@ -383,7 +409,8 @@ fun DesktopReportsTable(
     onOpenPdf: (String) -> Unit,
     onSharePdf: (String, Long) -> Unit,
     onEditDraft: (Long, Long) -> Unit,
-    onDeleteReport: (ReportEntity) -> Unit
+    onDeleteReport: (ReportEntity) -> Unit,
+    onReplicate: (ReportEntity) -> Unit = {}
 ) {
     val colors = AppTheme.colors
 
@@ -471,6 +498,11 @@ fun DesktopReportsTable(
                                     onClick = { expanded = false; report.pdfLocalPath?.let { onSharePdf(it, report.id) } },
                                     leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = colors.primary) }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Replicar com Nova Data", color = colors.textPrimary) },
+                                    onClick = { expanded = false; onReplicate(report) },
+                                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = colors.primary) }
+                                )
                                 HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
                                 DropdownMenuItem(
                                     text = { Text("Excluir", color = colors.statusNaoConforme) },
@@ -493,7 +525,8 @@ fun MobileReportsList(
     onOpenPdf: (String) -> Unit,
     onSharePdf: (String, Long) -> Unit,
     onEditDraft: (Long, Long) -> Unit,
-    onDeleteReport: (ReportEntity) -> Unit
+    onDeleteReport: (ReportEntity) -> Unit,
+    onReplicate: (ReportEntity) -> Unit = {}
 ) {
     val colors = AppTheme.colors
 
@@ -577,6 +610,11 @@ fun MobileReportsList(
                                         text = { Text("Compartilhar", color = colors.textPrimary) },
                                         onClick = { expanded = false; report.pdfLocalPath?.let { onSharePdf(it, report.id) } },
                                         leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = colors.primary) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Replicar com Nova Data", color = colors.textPrimary) },
+                                        onClick = { expanded = false; onReplicate(report) },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = colors.primary) }
                                     )
                                     HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
                                     DropdownMenuItem(

@@ -50,6 +50,12 @@ interface ReportDao {
     @Query("SELECT * FROM photos WHERE reportId = :reportId")
     fun getReportPhotos(reportId: Long): Flow<List<PhotoEntity>>
 
+    @Query("SELECT * FROM photos WHERE reportId = :reportId ORDER BY timestamp ASC, id ASC")
+    suspend fun getReportPhotosSync(reportId: Long): List<PhotoEntity>
+
+    @Query("SELECT * FROM photos WHERE id = :photoId")
+    suspend fun getPhotoById(photoId: Long): PhotoEntity?
+
     @Query("SELECT * FROM photos ORDER BY timestamp DESC")
     fun getAllPhotos(): Flow<List<PhotoEntity>>
 

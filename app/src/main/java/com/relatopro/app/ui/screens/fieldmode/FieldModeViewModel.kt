@@ -556,6 +556,34 @@ class FieldModeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Troca a imagem de uma foto já lançada por outra (câmera ou galeria), mantendo o item do
+     * checklist, a descrição e a posição. Usado principalmente em relatórios replicados.
+     */
+    fun replacePhoto(context: Context, photo: PhotoEntity, newPath: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val stored = reportRepository.getPhotoById(photo.id) ?: return@launch
+            if (stored.localPath == newPath) return@launch
+            reportRepository.savePhoto(stored.copy(localPath = newPath))
+            try {
+                val old = File(stored.localPath)
+                if (old.exists()) old.delete()
+                com.relatopro.app.utils.ThumbnailManager.deleteThumbnail(context, stored.localPath)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            triggerAutoSaveFeedback()
+        }
+    }
+
+    /** Igual a [replacePhoto], com a nova imagem escolhida na galeria (otimizada antes de gravar). */
+    fun replacePhotoFromGallery(context: Context, photo: PhotoEntity, uri: android.net.Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val optimized = com.relatopro.app.utils.ImageOptimizer.optimizeUri(context, uri)
+            if (optimized != null && optimized.exists()) replacePhoto(context, photo, optimized.absolutePath)
+        }
+    }
+
     fun saveSignature(
         bitmap: Bitmap,
         context: Context,

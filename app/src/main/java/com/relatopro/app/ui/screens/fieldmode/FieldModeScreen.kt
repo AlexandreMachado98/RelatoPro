@@ -107,16 +107,21 @@ fun FieldModeScreen(
 
     var showPhotoSourceDialog by remember { mutableStateOf(false) }
     var previewPhotoPath by remember { mutableStateOf<String?>(null) }
+    // Foto que está sendo substituída por outra (câmera ou galeria).
+    var replaceTarget by remember { mutableStateOf<PhotoEntity?>(null) }
 
     val photoImportProgress by viewModel.photoImportProgress.collectAsState()
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
         onResult = { success ->
+            val target = replaceTarget
+            replaceTarget = null
             if (success && currentPhotoFile != null) {
                 val optFile = ImageOptimizer.optimizeImageFile(context, currentPhotoFile!!)
                 if (optFile != null) {
-                    viewModel.savePhoto(activeFieldId, optFile.absolutePath)
+                    if (target != null) viewModel.replacePhoto(context, target, optFile.absolutePath)
+                    else viewModel.savePhoto(activeFieldId, optFile.absolutePath)
                 }
             }
         }
@@ -128,6 +133,15 @@ fun FieldModeScreen(
             if (uris.isNotEmpty()) {
                 viewModel.importPhotosFromGallery(context, uris, activeFieldId)
             }
+        }
+    )
+
+    val replacePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            val target = replaceTarget
+            replaceTarget = null
+            if (uri != null && target != null) viewModel.replacePhotoFromGallery(context, target, uri)
         }
     )
 
@@ -746,6 +760,42 @@ fun FieldModeScreen(
                     }
 
                     Spacer(Modifier.height(14.dp))
+
+                    // Substituir esta foto por outra, no mesmo lugar do relatório.
+                    val previewPhoto = photos.find { it.localPath == path }
+                    if (previewPhoto != null) {
+                        Text("Substituir esta foto por outra:", fontSize = 12.sp, color = colors.textSecondary, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    previewPhotoPath = null
+                                    replaceTarget = previewPhoto
+                                    launchCamera(previewPhoto.templateFieldId)
+                                },
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Câmera", color = colors.textPrimary, fontSize = 13.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    previewPhotoPath = null
+                                    replaceTarget = previewPhoto
+                                    replacePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = colors.cyanAccent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Galeria", color = colors.textPrimary, fontSize = 13.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
 
                     Button(
                         onClick = { previewPhotoPath = null },
